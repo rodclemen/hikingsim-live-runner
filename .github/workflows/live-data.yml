@@ -9,8 +9,9 @@
 # The morning-UTC run is the full one: every trail, and fires. The other bakes only the trails in season, keeping fires
 # and out-of-season trails from the morning (LIVE_FULL in scripts/bake-season.mjs).
 #
-# One-time setup: a fine-grained personal access token with "Contents: read" on rodclemen/HikingSim and
-# "Contents: read and write" on rodclemen/hikingsim-live, saved in this repo as the Actions secret LIVE_RUNNER_TOKEN.
+# One-time setup, two fine-grained personal access tokens (a token's permissions apply to every repo it covers), saved
+# in this repo as Actions secrets: APP_READ_TOKEN, "Contents: read" on rodclemen/HikingSim only, and LIVE_DATA_TOKEN,
+# "Contents: read and write" on rodclemen/hikingsim-live only.
 name: Live season data
 
 on:
@@ -46,7 +47,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: rodclemen/HikingSim
-          token: ${{ secrets.LIVE_RUNNER_TOKEN }}
+          token: ${{ secrets.APP_READ_TOKEN }}
           persist-credentials: false
 
       - uses: actions/setup-node@v5
@@ -61,7 +62,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: rodclemen/hikingsim-live
-          token: ${{ secrets.LIVE_RUNNER_TOKEN }}
+          token: ${{ secrets.LIVE_DATA_TOKEN }}
           path: live-out
           # the token isn't left in live-out/.git/config while the bake runs npm packages; only Publish gets it
           persist-credentials: false
@@ -92,7 +93,7 @@ jobs:
       - name: Publish
         working-directory: live-out
         env:
-          TOKEN: ${{ secrets.LIVE_RUNNER_TOKEN }}
+          TOKEN: ${{ secrets.LIVE_DATA_TOKEN }}
         run: |
           git config user.name "hikingsim-live-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
