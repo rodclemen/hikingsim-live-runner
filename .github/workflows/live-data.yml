@@ -1,0 +1,102 @@
+# The live season's data: bakes this year's weather, snowpack and fires for every trail twice a day and publishes the
+# files to rodclemen/hikingsim-live, the public data repo the app reads them from.
+#
+# This repo is public so the runs cost no Actions minutes; it holds only this file. The app's code lives in the private
+# repo rodclemen/HikingSim and is checked out for each run (the job steps below mirror .github/workflows/live-data.yml
+# there, which keeps only its "Run workflow" button as a backup; the bake loop and the trail list are in its
+# scripts/live-bake.sh). The run logs are public: nothing here prints code.
+#
+# The morning-UTC run is the full one: every trail, and fires. The other bakes only the trails in season, keeping fires
+# and out-of-season trails from the morning (LIVE_FULL in scripts/bake-season.mjs).
+#
+# One-time setup: a fine-grained personal access token with "Contents: read" on rodclemen/HikingSim and
+# "Contents: read and write" on rodclemen/hikingsim-live, saved in this repo as the Actions secret LIVE_RUNNER_TOKEN.
+name: Live season data
+
+on:
+  schedule:
+    - cron: '17 4,16 * * *' # twice a day: ~9 pm and ~9 am on the PCT (GitHub may start it a little late)
+  workflow_dispatch: # "Run workflow" button, for a refresh by hand
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-data
+  cancel-in-progress: false
+
+jobs:
+  # GitHub turns off a public repo's schedule after 60 days without activity, and this repo never changes: switching
+  # the workflow on again every run restarts that clock
+  keepalive:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/live-data.yml/enable"
+
+  bake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90 # the bake stops starting trails after an hour (below); the rest is for the last one, the snapshots and the publish
+    steps:
+      # the app's code, from the private repo: only for this run, never stored here
+      - name: Check out the app
+        uses: actions/checkout@v5
+        with:
+          repository: rodclemen/HikingSim
+          token: ${{ secrets.LIVE_RUNNER_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # last run's files: the baker keeps their older days and only fetches the last 3 days and the forecast
+      - name: Check out the data repo
+        uses: actions/checkout@v5
+        with:
+          repository: rodclemen/hikingsim-live
+          token: ${{ secrets.LIVE_RUNNER_TOKEN }}
+          path: live-out
+          # the token isn't left in live-out/.git/config while the bake runs npm packages; only Publish gets it
+          persist-credentials: false
+
+      # the AT's snow is winter snowfall at NOAA mountain stations (no SNOTEL in the East)
+      - name: NOAA station files for the AT
+        run: |
+          mkdir -p data-src/at/raw/noaa
+          for id in USC00406328 USC00315923 USW00014755 USC00276818 USC00177037; do
+            curl -fsSL --retry 3 -o "data-src/at/raw/noaa/$id.dly" "https://www.ncei.noaa.gov/pub/data/ghcn/daily/all/$id.dly" || echo "::warning::NOAA $id unavailable"
+          done
+
+      # every trail, oldest file first; one failing keeps its last file. The trail list is in the app's repo.
+      - name: Bake every trail
+        env:
+          EVENT: ${{ github.event_name }}
+        run: bash scripts/live-bake.sh
+
+      # each trail's season run up to now, so the page opens at the real time without replaying the year. Only the
+      # trails baked this run (SNAP_SINCE): the others' snapshots still fit their files.
+      # (src/sim/snapshot.ts). Made with the trail data in the repo, which is what the website is built with (the
+      # PCT's Halfmile campsites and water, used with Halfmile's permission): a snapshot only restores into the same
+      # trail data and sim code, and the page otherwise replays as before.
+      - name: Snapshots
+        run: npx tsx scripts/live-snapshot.ts
+
+      # one commit, replaced every run, so the data repo never grows
+      - name: Publish
+        working-directory: live-out
+        env:
+          TOKEN: ${{ secrets.LIVE_RUNNER_TOKEN }}
+        run: |
+          git config user.name "hikingsim-live-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan next
+          git add -A
+          git commit -q -m "Live season data, $(date -u +'%Y-%m-%d %H:%M') UTC"
+          git push --force "https://x-access-token:${TOKEN}@github.com/rodclemen/hikingsim-live.git" next:main
