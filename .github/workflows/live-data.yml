@@ -67,6 +67,13 @@ jobs:
           # the token isn't left in live-out/.git/config while the bake runs npm packages; only Publish gets it
           persist-credentials: false
 
+      # the publish token can write to the data repo: checked now, not after an hour of baking
+      - name: Check the publish token
+        working-directory: live-out
+        env:
+          TOKEN: ${{ secrets.LIVE_DATA_TOKEN }}
+        run: git push --dry-run "https://x-access-token:${TOKEN}@github.com/rodclemen/hikingsim-live.git" HEAD:refs/heads/token-check
+
       # the AT's snow is winter snowfall at NOAA mountain stations (no SNOTEL in the East)
       - name: NOAA station files for the AT
         run: |
